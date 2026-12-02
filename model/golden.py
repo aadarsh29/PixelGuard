@@ -126,3 +126,45 @@ def parse_packet(pkt):
     if nib.size != rows * cols:
         raise ValueError("bad payload length")
     return block, flags & 0x3F, nib.reshape(rows, cols)
+
+
+# ---------------------------------------------------------------------------
+# CURRENT packet format: each block's mean color, no palette.
+# Payload = one 16-bit RGB565 word per block (high byte first), row-major.
+# The wool-palette functions above are kept for the stretch goal.
+# ---------------------------------------------------------------------------
+
+def build_packet_mean(r5, g6, b5, block=16, frame_counter=0):
+    """sync(2) + flags(1) + payload (2 bytes per block) + crc8(1)."""
+    code = CODE_FOR_BLOCK[block]
+    mr, mg, mb = block_means(r5, g6, b5, block)
+    words = ((mr << 11) | (mg << 5) | mb).astype(np.uint16)
+    payload = words.astype(">u2").tobytes()  # big-endian: high byte first
+    flags = (code << 6) | (frame_counter & 0x3F)
+    body = bytes([flags]) + payload
+    return SYNC + body + bytes([crc8(body)])
+
+
+def parse_packet_mean(pkt):
+    """Validate a mean-color packet. Returns (block, frame_counter, RGB565 words)."""
+    if pkt[:2] != SYNC:
+        raise ValueError("bad sync")
+    body, crc = pkt[2:-1], pkt[-1]
+    if crc8(body) != crc:
+        raise ValueError("bad crc")
+    flags = body[0]
+    block = BLOCK_SIZE.get(flags >> 6)
+    if block is None:
+        raise ValueError("reserved block-size code")
+    rows, cols = H // block, W // block
+    payload = body[1:]
+    if len(payload) != rows * cols * 2:
+        raise ValueError("bad payload length")
+    words = np.frombuffer(payload, dtype=">u2").astype(np.int64).reshape(rows, cols)
+    return block, flags & 0x3F, words
+
+
+def render_mean(words):
+    """(rows, cols) RGB565 words -> (rows, cols, 3) uint8 image, one pixel per block."""
+    r5, g6, b5 = (words >> 11) & 0x1F, (words >> 5) & 0x3F, words & 0x1F
+    return expand8(r5, g6, b5).astype(np.uint8)

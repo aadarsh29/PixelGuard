@@ -33,3 +33,5 @@ eval/models/
 # OS / editor
 .DS_Store
 .vscode/
+pixelated*.png
+tb/vectors/
