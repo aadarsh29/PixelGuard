@@ -1,0 +1,35 @@
+# Synthesis / P&R outputs
+*.bin
+*.asc
+*.json
+!eval/**/*.json
+build/
+*.blif
+
+# Simulation
+*.vcd
+*.fst
+*.vvp
+a.out
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# ESP32
+fw/esp32/build/
+fw/esp32/.pio/
+sdkconfig.old
+
+# Eval data (keep volunteer footage and datasets out of git)
+eval/data/
+eval/models/
+*.mp4
+*.mov
+
+# OS / editor
+.DS_Store
+.vscode/
