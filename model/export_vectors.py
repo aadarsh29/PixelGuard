@@ -7,7 +7,7 @@ import os
 
 import numpy as np
 
-from golden import W, H, BLOCK_SIZE, crc8, build_packet_mean
+from golden import W, H, BLOCK_SIZE, crc8, block_means, build_packet_mean
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tb", "vectors")
 
@@ -54,13 +54,23 @@ def test_frames():
 
 def export_frames():
     """frame_<name>.hex: one RGB565 word per line, row-major (76,800 lines).
-    packet_<name>_<block>.hex: the expected packet bytes, one per line."""
+    packet_<name>_<block>.hex: the expected packet bytes, one per line.
+    means_<name>_<block>.hex: each block's average color (RGB565), row-major.
+    packet_random_<block>_ctr45.hex: same as the random packet, frame counter 45."""
     for name, (r5, g6, b5) in test_frames().items():
         words = (r5 << 11) | (g6 << 5) | b5
         write_hex(f"frame_{name}.hex", words.flatten(), 4)
         for block in BLOCK_SIZE.values():
             pkt = build_packet_mean(r5, g6, b5, block=block, frame_counter=0)
             write_hex(f"packet_{name}_{block}.hex", list(pkt), 2)
+
+            mr, mg, mb = block_means(r5, g6, b5, block)
+            mwords = (mr << 11) | (mg << 5) | mb
+            write_hex(f"means_{name}_{block}.hex", mwords.flatten(), 4)
+
+            if name == "random":
+                pkt = build_packet_mean(r5, g6, b5, block=block, frame_counter=45)
+                write_hex(f"packet_{name}_{block}_ctr45.hex", list(pkt), 2)
 
 
 if __name__ == "__main__":
