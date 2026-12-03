@@ -23,3 +23,19 @@ synth-crc8:
 
 clean:
 > rm -rf build tb/vectors
+
+.PHONY: test-uart synth-uart test
+
+build/uart_tx_tb: rtl/uart_tx.v tb/tb_uart_tx.v
+> mkdir -p build
+> iverilog -g2005 -Wall -o $@ rtl/uart_tx.v tb/tb_uart_tx.v
+
+# Send a real 16x16 packet through uart_tx and decode the wire.
+test-uart: build/uart_tx_tb vectors
+> vvp build/uart_tx_tb
+
+synth-uart:
+> yosys -q -p "read_verilog rtl/uart_tx.v; synth_ice40 -top uart_tx; stat"
+
+# Run every module test.
+test: test-crc8 test-uart
