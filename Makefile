@@ -62,3 +62,16 @@ test: test-crc8 test-uart test-packer test-avg test-core
 
 clean:
 > rm -rf build tb/vectors
+
+# ---- Place and route for the Alchitry Cu's chip (iCE40 HX8K, CB132 package) ----
+# Pins are left unconstrained for now, so nextpnr picks them. This gives the real
+# size and the real timing of the logic inside, but it is not a bitstream yet.
+.PHONY: pnr-core
+
+build/pg_core.json: rtl/crc8.v rtl/frame_packer.v rtl/block_avg.v rtl/blockbuf.v rtl/pg_core.v
+> mkdir -p build
+> yosys -q -l build/yosys_core.log -p "read_verilog rtl/crc8.v rtl/frame_packer.v rtl/block_avg.v rtl/blockbuf.v rtl/pg_core.v; synth_ice40 -top pg_core -json $@"
+
+pnr-core: build/pg_core.json
+> nextpnr-ice40 --hx8k --package cb132 --json $< --freq 100 --seed 1 --pcf-allow-unconstrained > build/nextpnr_core.log 2>&1 || { tail -30 build/nextpnr_core.log; exit 1; }
+> grep -E "ICESTORM_LC|ICESTORM_RAM|Max frequency" build/nextpnr_core.log | tail -8

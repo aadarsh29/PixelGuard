@@ -16,9 +16,15 @@
 //     as the block's average instead of being stored.
 // This gives exactly the same sums as the Python golden model (streaming_means).
 //
+// To keep each clock tick short, the work is split into stations (a pipeline):
+//   stage 1: work out where the pixel sits in its block, and register the answer
+//   stage 2: add the pixel to the running total of its segment
+//   then, when a segment ends: read the column total (S_RD), add (S_ADD),
+//   and on the last row of a block divide and write it out (S_OUT).
+//
 // Requirements on the pixel stream:
 //   * Pixels of a frame arrive in raster order, once each, starting at x=0, y=0.
-//   * At least 3 clock cycles between the last pixel of one frame and the first
+//   * At least 6 clock cycles between the last pixel of one frame and the first
 //     pixel of the next (a real camera has far more).
 //   * Any pixel rate up to one pixel per clock is fine.
 //
@@ -44,7 +50,8 @@ module block_avg (
 
     localparam [1:0] S_IDLE = 2'd0,   // nothing pending
                      S_RD   = 2'd1,   // waiting for the sum memory to answer
-                     S_ADD  = 2'd2;   // add, then store or write out
+                     S_ADD  = 2'd2,   // add the segment to the column total
+                     S_OUT  = 2'd3;   // divide and write out the finished block
 
     // ---- settings latched at the start of each frame ----
     reg [1:0]  size_q  = 2'd1;
@@ -58,7 +65,7 @@ module block_avg (
     wire [10:0] last_idx = (size_q == 2'd0) ? 11'd1199 :
                            (size_q == 2'd1) ? 11'd299  : 11'd69;
 
-    // ---- where this pixel sits inside its block ----
+    // ---- stage 1: where does this pixel sit inside its block? ----
     wire [4:0] x_in_blk = pix_x[4:0] & mask;
     wire [4:0] y_in_blk = pix_y[4:0] & mask;
     wire       x_first  = (x_in_blk == 5'd0);
@@ -72,11 +79,30 @@ module block_avg (
     wire y_ok        = (size_q == 2'd2) ? (pix_y < 8'd224) : 1'b1;   // 240 rows hold only 7 blocks of 32
     wire take_px     = pix_valid && en_now && y_ok;
 
-    // ---- running total for the current row of the current block ----
+    // The answers are registered here, so the adder in stage 2 starts from flip-flops.
+    reg        p_valid     = 1'b0;
+    reg [15:0] p_data      = 16'd0;
+    reg        p_first     = 1'b0;    // first pixel of a segment
+    reg        p_last      = 1'b0;    // last pixel of a segment
+    reg [5:0]  p_col       = 6'd0;
+    reg        p_row_first = 1'b0;    // first row of the block
+    reg        p_row_last  = 1'b0;    // last row of the block
+
+    always @(posedge clk) begin
+        p_valid     <= take_px;
+        p_data      <= pix_data;
+        p_first     <= x_first;
+        p_last      <= x_last;
+        p_col       <= col;
+        p_row_first <= (y_in_blk == 5'd0);
+        p_row_last  <= (y_in_blk == mask);
+    end
+
+    // ---- stage 2: running total for the current row of the current block ----
     reg [15:0] seg_r = 16'd0, seg_g = 16'd0, seg_b = 16'd0;
-    wire [15:0] n_r = (x_first ? 16'd0 : seg_r) + {11'd0, pix_data[15:11]};
-    wire [15:0] n_g = (x_first ? 16'd0 : seg_g) + {10'd0, pix_data[10:5]};
-    wire [15:0] n_b = (x_first ? 16'd0 : seg_b) + {11'd0, pix_data[4:0]};
+    wire [15:0] n_r = (p_first ? 16'd0 : seg_r) + {11'd0, p_data[15:11]};
+    wire [15:0] n_g = (p_first ? 16'd0 : seg_g) + {10'd0, p_data[10:5]};
+    wire [15:0] n_b = (p_first ? 16'd0 : seg_b) + {11'd0, p_data[4:0]};
 
     // ---- a finished segment waiting to be added to its column total ----
     reg [1:0]  state = S_IDLE;
@@ -96,9 +122,11 @@ module block_avg (
     wire [15:0] tg = (first_row_r ? 16'd0 : rd_g) + tot_g;
     wire [15:0] tb = (first_row_r ? 16'd0 : rd_b) + tot_b;
 
-    wire [15:0] mr = tr >> shift;
-    wire [15:0] mg = tg >> shift;
-    wire [15:0] mb = tb >> shift;
+    // The finished column totals of a block's last row, held for the divide.
+    reg [15:0] fin_r = 16'd0, fin_g = 16'd0, fin_b = 16'd0;
+    wire [15:0] mr = fin_r >> shift;
+    wire [15:0] mg = fin_g >> shift;
+    wire [15:0] mb = fin_b >> shift;
 
     wire sum_we = (state == S_ADD) && !last_row_r;
 
@@ -114,7 +142,7 @@ module block_avg (
     end
 
     // ---- outputs ----
-    assign buf_we     = (state == S_ADD) && last_row_r;
+    assign buf_we     = (state == S_OUT);
     assign buf_waddr  = wr_addr;
     assign buf_wdata  = {mr[4:0], mg[5:0], mb[4:0]};
     assign frame_size = size_q;
@@ -123,17 +151,17 @@ module block_avg (
     always @(posedge clk) begin
         done_r <= 1'b0;
 
-        if (take_px) begin
+        if (p_valid) begin
             seg_r <= n_r;
             seg_g <= n_g;
             seg_b <= n_b;
-            if (x_last) begin
+            if (p_last) begin
                 tot_r       <= n_r;
                 tot_g       <= n_g;
                 tot_b       <= n_b;
-                c_r         <= col;
-                first_row_r <= (y_in_blk == 5'd0);
-                last_row_r  <= (y_in_blk == mask);
+                c_r         <= p_col;
+                first_row_r <= p_row_first;
+                last_row_r  <= p_row_last;
                 state       <= S_RD;
             end
         end
@@ -141,11 +169,15 @@ module block_avg (
         case (state)
             S_RD: state <= S_ADD;
             S_ADD: begin
-                state <= S_IDLE;
-                if (last_row_r) begin
-                    wr_addr <= wr_addr + 11'd1;
-                    if (wr_addr == last_idx) done_r <= 1'b1;
-                end
+                fin_r <= tr;
+                fin_g <= tg;
+                fin_b <= tb;
+                state <= last_row_r ? S_OUT : S_IDLE;
+            end
+            S_OUT: begin
+                state   <= S_IDLE;
+                wr_addr <= wr_addr + 11'd1;
+                if (wr_addr == last_idx) done_r <= 1'b1;
             end
             default: ;
         endcase

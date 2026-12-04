@@ -8,7 +8,7 @@
 // uart_tx on the FPGA, or be read directly in a simulation.
 //
 // Pixel stream rules are those of block_avg (raster order, starting at x=0, y=0),
-// plus: leave at least 4 clock cycles between the last pixel of a frame and the
+// plus: leave at least 6 clock cycles between the last pixel of a frame and the
 // first pixel of the next one.
 //
 // If the previous packet is still being sent when a new frame starts, the new
