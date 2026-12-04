@@ -68,6 +68,10 @@ def export_frames():
             mwords = (mr << 11) | (mg << 5) | mb
             write_hex(f"means_{name}_{block}.hex", mwords.flatten(), 4)
 
+            for ctr in (1, 2):
+                pkt = build_packet_mean(r5, g6, b5, block=block, frame_counter=ctr)
+                write_hex(f"packet_{name}_{block}_ctr{ctr}.hex", list(pkt), 2)
+
             if name == "random":
                 pkt = build_packet_mean(r5, g6, b5, block=block, frame_counter=45)
                 write_hex(f"packet_{name}_{block}_ctr45.hex", list(pkt), 2)
