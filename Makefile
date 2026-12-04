@@ -75,3 +75,16 @@ build/pg_core.json: rtl/crc8.v rtl/frame_packer.v rtl/block_avg.v rtl/blockbuf.v
 pnr-core: build/pg_core.json
 > nextpnr-ice40 --hx8k --package cb132 --json $< --freq 100 --seed 1 --pcf-allow-unconstrained > build/nextpnr_core.log 2>&1 || { tail -30 build/nextpnr_core.log; exit 1; }
 > grep -E "ICESTORM_LC|ICESTORM_RAM|Max frequency" build/nextpnr_core.log | tail -8
+
+# ---- Verilator: the real Verilog as a fast program (for the live demo) ----
+.PHONY: sim sim-test sim-bench
+build/vsim/pg_sim: rtl/crc8.v rtl/frame_packer.v rtl/block_avg.v rtl/blockbuf.v rtl/pg_core.v sim/pg_sim.cpp
+> verilator --cc --exe --build -O3 -j 0 -Wno-fatal --top-module pg_core --Mdir build/vsim -o pg_sim rtl/crc8.v rtl/frame_packer.v rtl/block_avg.v rtl/blockbuf.v rtl/pg_core.v sim/pg_sim.cpp
+
+sim: build/vsim/pg_sim
+
+sim-test: sim
+> $(PY) model/sim_client.py selftest
+
+sim-bench: sim
+> $(PY) model/sim_client.py bench 16
